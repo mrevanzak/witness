@@ -8,6 +8,8 @@ Independent, recorded QA for code changes, driven by your coding agent.
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-000000.svg?style=for-the-badge" height="28"></a>
 </p>
 
+https://github.com/user-attachments/assets/eb55c5b1-8105-4090-9742-344ed843f0a2
+
 Witness checks a code change the way a QA tester would, then hands you the evidence. Run `/witness` on a branch or a pull request. It boots the app in a fresh Linux desktop, works out what the change should do, uses the app with a mouse and keyboard, and records everything. You get a verdict per criterion, stills, a short edited video, and a report you can drop into the PR or share as a link.
 
 It never edits code and it doesn't take the coding agent's word for anything. It only reports what it saw.
