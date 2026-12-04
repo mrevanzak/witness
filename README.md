@@ -147,7 +147,7 @@ states: before-after                       # or after: also check the base commi
 animation: false                           # default true: zoom on each action, glide the cursor, ripple clicks
 ```
 
-A config kept outside the repo can also copy files from your machine into the app (`files`) and load secret env from a file (`secret_env`). Witness redacts those values from every log, step, transcript and report. A `witness.yaml` inside the repo under test can do neither.
+A config kept outside the repo can also copy files from your machine into the app (`files`) and load secret env from a file (`secret_env`). Witness redacts those values from every log, step, transcript and report. A `witness.yaml` inside the repo under test can do neither, unless you pass its path with `--config`: Witness then reads your working-tree copy instead of the one at the commit.
 
 ### Mobile apps (iOS simulator, Android emulator)
 
