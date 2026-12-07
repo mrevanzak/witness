@@ -1,105 +1,107 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { retriable } from "../src/device/argent.ts"
+import { retriable } from "../src/device/agent-device.ts"
 import { gestureFor } from "../src/device/gestures.ts"
 import { isCredential, waitUntil } from "../src/device/host.ts"
-import { parseScreenTree } from "../src/device/screen-tree.ts"
+import { appFrame, parseScreenTree } from "../src/device/screen-tree.ts"
 import { pickDeviceType, pickImage, pickSimulator } from "../src/device-provider.ts"
 
 const SCREEN = { height: 2000, width: 1000 }
 
-const DESCRIBE = `Source: ax-service
-Mode: flat
-Coordinates are normalized [0,1] fractions of the screen (x, y, width, height), not pixels.
+// iOS: rects in points inside the app's 500x1000 frame, half the screenshot's pixels.
+const IOS = [
+	{ label: "The App", rect: { height: 1000, width: 500, x: 0, y: 0 }, type: "Application" },
+	{ label: "card", rect: { height: 1000, width: 500, x: 0, y: 0 }, type: "Other" },
+	{ label: "Open in “The App”?", rect: { height: 11.5, width: 323.5, x: 88.5, y: 469 }, type: "StaticText" },
+	{
+		label: "Vertical scroll bar, 2 pages",
+		rect: { height: 53, width: 37.5, x: 408, y: 444 },
+		type: "Other",
+		value: "0%",
+	},
+	{ label: "Cancel", rect: { height: 55, width: 174, x: 71, y: 515 }, type: "Button" },
+	{ enabled: false, label: 'Say "hi"', rect: { height: 55, width: 174, x: 255, y: 515 }, type: "Button" },
+	{ rect: { height: 37, width: 450, x: 20, y: 83 }, type: "TextField", value: "London" },
+	{ rect: { height: 37, width: 40, x: 20, y: 200 }, type: "TextField" },
+	{ identifier: "house.fill", rect: { height: 32, width: 41.5, x: 122, y: 916 }, type: "Button" },
+]
 
-ROOT  AXGroup (0.000, 0.000, 1.000, 1.000)
-
-  AXGroup "The Masjid App" id="card:com.example"  (0.000, 0.000, 1.000, 1.000)
-  AXStaticText "Open in “The App”?"  (0.177, 0.469, 0.647, 0.023)
-  AXGroup "Vertical scroll bar, 2 pages" value="0%"  (0.816, 0.444, 0.075, 0.053)
-  AXButton "Cancel"  (0.142, 0.515, 0.348, 0.055)
-  AXButton "Say \\"hi\\""  (0.510, 0.515, 0.348, 0.055)
-  AXTextField value="London"  (0.040, 0.083, 0.900, 0.037)
-  AXTextField  (0.040, 0.200, 0.080, 0.037)
-  AXTextField "home" id="house.fill"  (0.244, 0.916, 0.083, 0.032)`
-
-describe("parseScreenTree", () => {
-	it("turns describe lines into elements in screen pixels, without the app card or scroll bars", () => {
-		const { elements, text } = parseScreenTree(DESCRIBE, SCREEN)
-		assert.deepStrictEqual(
-			elements.map((e) => [e.ref, e.tag, e.name, e.value]),
-			[
-				["e1", "AXStaticText", "Open in “The App”?", undefined],
-				["e2", "AXButton", "Cancel", undefined],
-				["e3", "AXButton", 'Say "hi"', undefined],
-				["e4", "AXTextField", "", "London"],
-				["e5", "AXTextField", "home", undefined],
-			]
-		)
-		// Centre of (0.142, 0.515, 0.348, 0.055) on 1000x2000.
-		assert.deepStrictEqual([elements[1]?.x, elements[1]?.y, elements[1]?.w, elements[1]?.h], [316, 1085, 348, 110])
-		assert.strictEqual(text, "Open in “The App”?")
+describe("appFrame", () => {
+	it("is the app's frame, and none when only a system alert is up", () => {
+		assert.deepStrictEqual(appFrame(IOS), { height: 1000, width: 500, x: 0, y: 0 })
+		assert.isUndefined(appFrame([{ label: "Open?", rect: { height: 100, width: 200, x: 10, y: 400 }, type: "Alert" }]))
 	})
 })
 
-const ANDROID = `Source: android-devtools
-Mode: nested
-Coordinates are normalized [0,1] fractions of the screen (x, y, width, height), not pixels.
-
-ROOT  Screen (0.000, 0.000, 1.000, 1.000)
-
-  ComposeView  (0.000, 0.000, 1.000, 1.000)
-    StaticText "The Masjid App"  (0.205, 0.083, 0.281, 0.021)
-    TextField "http://localhost:8081" [clickable,long-clickable]  (0.136, 0.392, 0.728, 0.052)
-    View "Home" [clickable,disabled]  (0.039, 0.909, 0.281, 0.065)
-      View "Home"  (0.151, 0.918, 0.058, 0.026)`
-
-describe("parseScreenTree on Android", () => {
-	it("reads nested lines, roles without the AX prefix and the disabled flag", () => {
-		const { elements, text } = parseScreenTree(ANDROID, SCREEN)
+describe("parseScreenTree", () => {
+	it("turns snapshot nodes into elements in screenshot pixels, without the app card or scroll bars", () => {
+		const frame = { height: 1000, width: 500, x: 0, y: 0 }
+		const { elements, text } = parseScreenTree(IOS, frame, SCREEN)
 		assert.deepStrictEqual(
-			elements.map((e) => [e.tag, e.role, e.name, e.disabled]),
+			elements.map((e) => [e.ref, e.tag, e.role, e.name, e.value, e.disabled]),
 			[
-				["StaticText", "statictext", "The Masjid App", undefined],
-				["TextField", "textfield", "http://localhost:8081", undefined],
-				["View", "view", "Home", true],
-				["View", "view", "Home", undefined],
+				["e1", "StaticText", "statictext", "Open in “The App”?", undefined, undefined],
+				["e2", "Button", "button", "Cancel", undefined, undefined],
+				["e3", "Button", "button", 'Say "hi"', undefined, true],
+				["e4", "TextField", "textfield", "", "London", undefined],
+				["e5", "Button", "button", "house.fill", undefined, undefined],
 			]
 		)
-		assert.strictEqual(text, "The Masjid App")
+		// Centre of (71, 515, 174, 55) points at 2 pixels a point.
+		assert.deepStrictEqual([elements[1]?.x, elements[1]?.y, elements[1]?.w, elements[1]?.h], [316, 1085, 348, 110])
+		assert.strictEqual(text, "Open in “The App”?")
+	})
+	it("reads Android classes, and their text once", () => {
+		const { elements, text } = parseScreenTree(
+			[
+				{ rect: { height: 2000, width: 1000, x: 0, y: 0 }, type: "android.widget.FrameLayout" },
+				{ label: "Hi", rect: { height: 42, width: 281, x: 205, y: 166 }, type: "android.widget.TextView", value: "Hi" },
+				{ enabled: false, label: "Home", rect: { height: 130, width: 281, x: 39, y: 1818 }, type: "android.view.View" },
+			],
+			{ height: 2000, width: 1000, x: 0, y: 0 },
+			SCREEN
+		)
+		assert.deepStrictEqual(
+			elements.map((e) => [e.role, e.name, e.value, e.disabled]),
+			[
+				["textview", "Hi", undefined, undefined],
+				["view", "Home", undefined, true],
+			]
+		)
+		assert.strictEqual(text, "Hi")
 	})
 })
 
 describe("gestureFor", () => {
-	it("taps at the fraction of the screen", () => {
-		assert.deepStrictEqual(gestureFor({ type: "click", x: 250, y: 500 }, SCREEN), {
-			args: { x: 0.25, y: 0.25 },
-			tool: "gesture-tap",
+	// iOS: the screenshot is 2 pixels a point.
+	const FRAME = { height: 1000, width: 500, x: 0, y: 0 }
+	it("taps at the point under the pixel", () => {
+		assert.deepStrictEqual(gestureFor({ type: "click", x: 250, y: 500 }, SCREEN, FRAME), {
+			at: { x: 125, y: 250 },
+			kind: "press",
 		})
 	})
 	it("scrolls down by swiping up, around the pointer, never past the screen", () => {
-		const g = gestureFor({ dy: 5, type: "scroll", x: 500, y: 1000 }, SCREEN)
-		assert.deepStrictEqual(g, {
-			args: { durationMs: 400, fromX: 0.5, fromY: 0.7, momentum: false, toX: 0.5, toY: 0.3 },
-			tool: "gesture-swipe",
+		assert.deepStrictEqual(gestureFor({ dy: 5, type: "scroll", x: 500, y: 1000 }, SCREEN, FRAME), {
+			durationMs: 400,
+			from: { x: 250, y: 700 },
+			kind: "swipe",
+			to: { x: 250, y: 300 },
 		})
-		const far = gestureFor({ dy: -50, type: "scroll" }, SCREEN)
-		assert.deepStrictEqual(far && "args" in far ? [far.args.fromY, far.args.toY] : [], [0.15, 0.85])
+		const far = gestureFor({ dy: -50, type: "scroll" }, SCREEN, FRAME)
+		assert.deepStrictEqual(far && "from" in far ? [far.from.y, far.to.y] : [], [150, 850])
 	})
 	it("maps desktop key names and refuses keys a phone lacks", () => {
-		assert.deepStrictEqual(gestureFor({ combo: "Return", type: "key" }, SCREEN), {
-			args: { key: "enter" },
-			tool: "keyboard",
+		assert.deepStrictEqual(gestureFor({ combo: "Return", type: "key" }, SCREEN, FRAME), { key: "enter", kind: "key" })
+		assert.deepStrictEqual(gestureFor({ combo: "home", type: "key" }, SCREEN, FRAME), {
+			button: "home",
+			kind: "button",
 		})
-		assert.deepStrictEqual(gestureFor({ combo: "home", type: "key" }, SCREEN), {
-			args: { button: "home" },
-			tool: "button",
-		})
-		const ctrl = gestureFor({ combo: "ctrl+a", type: "key" }, SCREEN)
+		const ctrl = gestureFor({ combo: "ctrl+a", type: "key" }, SCREEN, FRAME)
 		assert.isTrue(ctrl !== undefined && "unsupported" in ctrl)
 	})
 	it("does nothing for a pointer move", () => {
-		assert.isUndefined(gestureFor({ type: "move", x: 1, y: 1 }, SCREEN))
+		assert.isUndefined(gestureFor({ type: "move", x: 1, y: 1 }, SCREEN, FRAME))
 	})
 })
 
@@ -206,11 +208,11 @@ describe("isCredential", () => {
 
 describe("retriable", () => {
 	it("tries a look again after the device dropped off, never a tap or keystroke", () => {
-		assert.isTrue(retriable("describe", "error: device offline"))
+		assert.isTrue(retriable("snapshot", "error: device offline"))
 		assert.isTrue(retriable("screenshot", "device 'emulator-5560' not found"))
-		assert.isFalse(retriable("gesture-tap", "error: device offline"))
-		assert.isFalse(retriable("keyboard", "error: device offline"))
-		assert.isFalse(retriable("describe", "no such element"))
+		assert.isFalse(retriable("press", "error: device offline"))
+		assert.isFalse(retriable("type", "error: device offline"))
+		assert.isFalse(retriable("snapshot", "no such element"))
 	})
 })
 

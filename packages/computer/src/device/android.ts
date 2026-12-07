@@ -8,12 +8,26 @@ import { join } from "node:path"
 import { Effect } from "effect"
 import { ChildProcess } from "effect/process"
 import { DeviceError } from "../computer.ts"
+import type { Key } from "./gestures.ts"
 import { type Backend, type Device, deviceName, failWith, type Host, isOrphan, optional, q, waitUntil } from "./host.ts"
 
 const sdk = () => process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? join(homedir(), "Library/Android/sdk")
 const avdmanager = () => q(join(sdk(), "cmdline-tools/latest/bin/avdmanager"))
 const adb = () => q(join(sdk(), "platform-tools/adb"))
 const hostAbi = () => (process.arch === "arm64" ? "arm64-v8a" : "x86_64")
+
+/** Android key codes for the keys that are not text. */
+const KEYCODE: Record<Key, string> = {
+	"arrow-down": "KEYCODE_DPAD_DOWN",
+	"arrow-left": "KEYCODE_DPAD_LEFT",
+	"arrow-right": "KEYCODE_DPAD_RIGHT",
+	"arrow-up": "KEYCODE_DPAD_UP",
+	backspace: "KEYCODE_DEL",
+	enter: "KEYCODE_ENTER",
+	escape: "KEYCODE_ESCAPE",
+	space: "KEYCODE_SPACE",
+	tab: "KEYCODE_TAB",
+}
 
 /** An installed system image, e.g. `system-images;android-35;google_apis;arm64-v8a`. */
 type SystemImage = { readonly api: number; readonly tag: string; readonly abi: string; readonly path: string }
@@ -57,13 +71,13 @@ const isFree = (port: number) =>
 		s.listen(port, "127.0.0.1", () => s.close(() => done(true)))
 	})
 
-/** An even console port (adb uses it and the next one) and a gRPC port, all free. */
-const freePorts = Effect.tryPromise({
+/** An even console port; adb uses it and the next one, both free. */
+const freePort = Effect.tryPromise({
 	catch: failWith("ports"),
 	try: async () => {
 		for (let port = 5560; port <= 5680; port += 2) {
-			if ((await isFree(port)) && (await isFree(port + 1)) && (await isFree(port + 3000))) {
-				return { console: port, grpc: port + 3000 }
+			if ((await isFree(port)) && (await isFree(port + 1))) {
+				return port
 			}
 		}
 		throw new Error("no free emulator port between 5560 and 5680")
@@ -133,7 +147,7 @@ export const makeAndroid = (host: Host): Backend => {
 		return names.length
 	}).pipe(Effect.orElseSucceed(() => 0))
 
-	const create: Backend["create"] = Effect.fn("createEmulator")(function* (runId, device, argent) {
+	const create: Backend["create"] = Effect.fn("createEmulator")(function* (runId, device, agentDevice) {
 		const name = deviceName(runId)
 		const image = yield* installedImages.pipe(
 			Effect.flatMap((images) =>
@@ -155,17 +169,13 @@ export const makeAndroid = (host: Host): Backend => {
 		if (slim) {
 			yield* host.run("avdslim", `avdslim tune-avd ${q(name)}`).pipe(optional("booting without avdslim tuning"))
 		}
-		const ports = yield* freePorts
-		const serial = `emulator-${ports.console}`
-		// gRPC with a token is how argent reaches a headless emulator's screen and input.
+		const port = yield* freePort
+		const serial = `emulator-${port}`
 		const args = [
 			"-avd",
 			name,
 			"-port",
-			String(ports.console),
-			"-grpc",
-			String(ports.grpc),
-			"-grpc-use-token",
+			String(port),
 			"-no-window",
 			"-no-snapshot",
 			"-no-boot-anim",
@@ -211,7 +221,7 @@ export const makeAndroid = (host: Host): Backend => {
 			yield* host.run("avdslim", `avdslim on ${serial}${skip}`, 300_000).pipe(optional("running without avdslim"))
 		}
 		yield* host.run("install", `${adb()} -s ${serial} install -r ${q(device.app)}`, 300_000)
-		// argent's taps reach the guest as stylus input, and Gboard answers the first one in a
+		// Taps can reach the guest as stylus input, and Gboard answers the first one in a
 		// text field with its handwriting intro instead of the keyboard.
 		yield* host
 			.run("stylus", `${adb()} -s ${serial} shell settings put secure stylus_handwriting_enabled 0`)
@@ -244,7 +254,9 @@ export const makeAndroid = (host: Host): Backend => {
 		return {
 			cleanup: `adb -s ${serial} emu kill; avdmanager delete avd -n ${name}`,
 			id: serial,
-			openLink: (url) => argent.call("open-url", { udid: serial, url }).pipe(Effect.asVoid),
+			openLink: (url) => agentDevice.call("open", (c) => c.apps.open({ url })).pipe(Effect.asVoid),
+			pressKey: (key) =>
+				host.run("key", `${adb()} -s ${serial} shell input keyevent ${KEYCODE[key]}`).pipe(Effect.asVoid),
 			record,
 			videoExt: "webm",
 		} satisfies Device

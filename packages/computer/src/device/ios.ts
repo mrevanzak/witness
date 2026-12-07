@@ -1,10 +1,13 @@
 // iOS: a fresh simulator per run (simctl), slimmed by simslim when it's installed,
-// recorded with `simctl io recordVideo` (argent's recorder stops at 10 minutes).
+// recorded with `simctl io recordVideo`.
 import { Effect, Option, Scope, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { DeviceError } from "../computer.ts"
+import type { Key } from "./gestures.ts"
 import { type Backend, type Device, deviceName, failWith, type Host, isOrphan, optional, q, waitUntil } from "./host.ts"
-import { parseScreenTree } from "./screen-tree.ts"
+
+/** Keys as the characters XCUITest types for them; iOS has no arrow keys to type. */
+const KEY_TEXT: Partial<Record<Key, string>> = { backspace: "\b", enter: "\n", escape: "\u001b", space: " ", tab: "\t" }
 
 type SimRuntime = {
 	readonly identifier: string
@@ -83,7 +86,7 @@ export const makeIos = (host: Host): Backend => {
 		return orphans.length
 	}).pipe(Effect.orElseSucceed(() => 0))
 
-	const create: Backend["create"] = Effect.fn("createSimulator")(function* (runId, device, argent) {
+	const create: Backend["create"] = Effect.fn("createSimulator")(function* (runId, device, agentDevice) {
 		const { runtimes } = yield* parseJson<{ runtimes: SimRuntime[] }>("list", yield* simctl("list", "list -j runtimes"))
 		const picked = yield* Effect.try({ catch: failWith("create"), try: () => pickSimulator(runtimes, device) })
 		const udid = yield* simctl("create", `create ${q(deviceName(runId))} ${q(picked.type)} ${q(picked.runtime)}`)
@@ -98,17 +101,23 @@ export const makeIos = (host: Host): Backend => {
 		yield* simctl("bootstatus", `bootstatus ${q(udid)} -b`, 300_000)
 		yield* simctl("install", `install ${q(udid)} ${q(device.app)}`, 300_000)
 
-		/** Taps "Open" on iOS's "Open in <app>?" prompt that a deep link raises; false if it is not up. */
-		const unit = { height: 1000, width: 1000 }
-		const answerPrompt = argent.call<{ description: string }>("describe", { udid }).pipe(
-			Effect.flatMap(({ description }) => {
-				const tree = parseScreenTree(description, unit)
-				const open = tree.elements.find((e) => e.tag === "AXButton" && e.name === "Open")
-				return open && /^Open in /m.test(tree.text)
-					? argent.call("gesture-tap", { udid, x: open.x / unit.width, y: open.y / unit.height }).pipe(Effect.as(true))
-					: Effect.succeed(false)
-			})
-		)
+		/**
+		 * Taps "Open" on iOS's "Open in <app>?" prompt that a deep link raises; false if it is not up.
+		 * While a system alert is up, agent-device's snapshot is the alert and its buttons.
+		 */
+		const answerPrompt = agentDevice
+			.call("snapshot", (c) => c.capture.snapshot())
+			.pipe(
+				Effect.flatMap(({ nodes }) => {
+					const prompt = nodes.some((n) => n.type === "Alert" && /^Open in /.test(n.label ?? ""))
+					const open = nodes.find((n) => n.type === "Button" && n.label === "Open")?.rect
+					return prompt && open
+						? agentDevice
+								.call("press", (c) => c.interactions.press({ x: open.x + open.width / 2, y: open.y + open.height / 2 }))
+								.pipe(Effect.as(true))
+						: Effect.succeed(false)
+				})
+			)
 
 		// Recordings stop with the device's scope, if nothing stopped them before.
 		const scope = yield* Effect.scope
@@ -160,13 +169,19 @@ export const makeIos = (host: Host): Backend => {
 			// "Open in" prompt shows. (Launching the app first does not help: a dev build still
 			// starting up ignores the link.)
 			openLink: (url) =>
-				argent
-					.call("open-url", { udid, url })
+				agentDevice
+					.call("open", (c) => c.apps.open({ url }))
 					.pipe(
 						Effect.andThen(waitUntil(answerPrompt, "500 millis", "5 seconds")),
 						Effect.repeat({ times: 2, until: (opened) => opened }),
 						Effect.asVoid
 					),
+			pressKey: (key) => {
+				const text = KEY_TEXT[key]
+				return text === undefined
+					? Effect.fail(new DeviceError({ message: `iOS has no ${key} key to press`, operation: "key" }))
+					: agentDevice.call("type", (c) => c.interactions.type({ text })).pipe(Effect.asVoid)
+			},
 			record,
 			videoExt: "mp4",
 		} satisfies Device

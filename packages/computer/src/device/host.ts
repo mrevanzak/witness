@@ -8,7 +8,8 @@ import { DeviceError } from "../computer.ts"
 import { messageOf } from "../message.ts"
 import { runCommand } from "../server/exec.ts"
 import { envWithout } from "../server/proc.ts"
-import type { Argent } from "./argent.ts"
+import type { AgentDevice } from "./agent-device.ts"
+import type { Key } from "./gestures.ts"
 
 /** Devices witness creates are named `witness-<runId>-<pid>`, so cleanup can tell live runs from crashed ones. */
 const NAME = /^witness-(.+)-(\d+)$/
@@ -109,12 +110,14 @@ export type Recording = { readonly startedAt: number; readonly stop: Effect.Effe
 
 /** A booted device with the app installed, from a platform backend. */
 export type Device = {
-	/** The simulator's UDID or the emulator's adb serial: argent's `udid`, and WITNESS_DEVICE_ID. */
+	/** The simulator's UDID or the emulator's adb serial: agent-device's `udid` or `serial`, and WITNESS_DEVICE_ID. */
 	readonly id: string
 	/** How to delete the device by hand, when the run keeps it. */
 	readonly cleanup: string
 	/** Opens a deep link in the app. */
 	openLink: (url: string) => Effect.Effect<void, DeviceError>
+	/** Presses a key that is not text (agent-device only types text). */
+	pressKey: (key: Key) => Effect.Effect<void, DeviceError>
 	/** Starts recording the screen to `file` (any container ffmpeg reads). */
 	record: (file: string) => Effect.Effect<Recording, DeviceError>
 	/** The recording's file extension. */
@@ -124,7 +127,11 @@ export type Device = {
 /** A platform: creates devices and removes the ones crashed runs left. */
 export type Backend = {
 	/** A fresh device with the app installed; the scope's close deletes it. */
-	create: (runId: string, device: DeviceConfig, argent: Argent) => Effect.Effect<Device, DeviceError, Scope.Scope>
+	create: (
+		runId: string,
+		device: DeviceConfig,
+		agentDevice: AgentDevice
+	) => Effect.Effect<Device, DeviceError, Scope.Scope>
 	/** Removes devices of runs whose process has exited; how many. */
 	readonly cleanupOrphans: Effect.Effect<number>
 }

@@ -151,7 +151,7 @@ A config kept outside the repo can also copy files from your machine into the ap
 
 ### Mobile apps (iOS simulator, Android emulator)
 
-With a `device` key, a run uses a fresh iOS simulator or Android emulator on your Mac instead of the Linux computer. Witness creates the device, installs your app on it, runs `setup` and `start` on the Mac in a temporary copy of the commit, opens `url` (a deep link) on the device, and deletes everything when the run ends. It needs [argent](https://github.com/software-mansion/argent) on your PATH, which drives the device, plus Xcode for iOS or the Android SDK (`ANDROID_HOME`, default `~/Library/Android/sdk`, with `cmdline-tools`, `emulator` and a system image) for Android.
+With a `device` key, a run uses a fresh iOS simulator or Android emulator on your Mac instead of the Linux computer. Witness creates the device, installs your app on it, runs `setup` and `start` on the Mac in a temporary copy of the commit, opens `url` (a deep link) on the device, and deletes everything when the run ends. It needs [agent-device](https://github.com/callstackincubator/agent-device) on your PATH (`npm install -g agent-device`), which drives the device, plus Xcode for iOS or the Android SDK (`ANDROID_HOME`, default `~/Library/Android/sdk`, with `cmdline-tools`, `emulator` and a system image) for Android.
 
 The app is a build you made once. A development build that loads its JavaScript from a dev server (Expo dev client, React Native debug build) checks any change that touches only JavaScript. A change to native code needs a new build first.
 

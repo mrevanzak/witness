@@ -1,7 +1,7 @@
 // ComputerProvider for a device app: a fresh iOS simulator or Android emulator per
 // run, the app installed on it, and deleted when the run's scope closes. The app's
 // setup and start commands (npm ci, Metro) run on this Mac in a temporary copy of the
-// commit; argent drives the device; the platform backend (device/ios.ts,
+// commit; agent-device drives the device; the platform backend (device/ios.ts,
 // device/android.ts) creates it, opens deep links and records its screen.
 //
 // shortcut: simulators and emulators only; physical phones are next.
@@ -13,12 +13,12 @@ import type { DeviceConfig } from "@witness/domain"
 import { Effect, FileSystem, Option, Path, Scope } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { type Computer, type ComputerSpec, ControlError, DeviceError } from "./computer.ts"
+import { type AgentDevice, loadAgentDevice, type Rect } from "./device/agent-device.ts"
 import { makeAndroid } from "./device/android.ts"
-import { loadArgent } from "./device/argent.ts"
-import { gestureFor } from "./device/gestures.ts"
-import { type Backend, failWith, hostEnv, makeHost, q, type Recording } from "./device/host.ts"
+import { type Gesture, gestureFor, type Key } from "./device/gestures.ts"
+import { type Backend, failWith, hostEnv, makeHost, q, type Recording, waitUntil } from "./device/host.ts"
 import { makeIos } from "./device/ios.ts"
-import { parseScreenTree } from "./device/screen-tree.ts"
+import { appFrame, parseScreenTree } from "./device/screen-tree.ts"
 import { messageOf } from "./message.ts"
 import type { Health, RecordingResult, Screenshot, ShotOptions } from "./protocol.ts"
 import { Artifacts, makeArtifacts } from "./server/artifacts.ts"
@@ -30,6 +30,32 @@ export { pickSimulator } from "./device/ios.ts"
 const pngSize = (png: Uint8Array) => {
 	const b = Buffer.from(png)
 	return { height: b.readUInt32BE(20), width: b.readUInt32BE(16) }
+}
+
+/** Runs a touch, typing or button gesture with agent-device; keys go to the platform. */
+const perform = (agentDevice: AgentDevice, pressKey: (key: Key) => Effect.Effect<void, DeviceError>, g: Gesture) => {
+	switch (g.kind) {
+		case "press":
+			return agentDevice.call(g.kind, (c) =>
+				c.interactions.press({ ...g.at, ...(g.doubleTap ? { doubleTap: true } : {}) })
+			)
+		case "longPress":
+			return agentDevice.call(g.kind, (c) => c.interactions.longPress({ ...g.at, durationMs: g.durationMs }))
+		case "swipe":
+			return agentDevice.call(g.kind, (c) => c.interactions.swipe({ durationMs: g.durationMs, from: g.from, to: g.to }))
+		case "type":
+			return agentDevice.call(g.kind, (c) => c.interactions.type({ text: g.text }))
+		case "button":
+			return agentDevice.call(g.button, (c) =>
+				({
+					appSwitch: () => c.command.appSwitcher(),
+					back: () => c.command.back({ mode: "system" }),
+					home: () => c.command.home(),
+				})[g.button]()
+			)
+		case "key":
+			return pressKey(g.key)
+	}
 }
 
 export const makeDeviceProvider = Effect.gen(function* () {
@@ -52,7 +78,7 @@ export const makeDeviceProvider = Effect.gen(function* () {
 	)
 
 	const create = Effect.fn("DeviceComputerProvider.create")(function* (spec: ComputerSpec, config: DeviceConfig) {
-		const argent = yield* loadArgent
+		const agentDevice = yield* loadAgentDevice(`witness-${spec.runId}`)
 		const artifacts = resolve(spec.artifactsDir)
 		const workDir = join(tmpdir(), `witness-${spec.runId}`)
 		const app = join(workDir, "app")
@@ -73,8 +99,15 @@ export const makeDeviceProvider = Effect.gen(function* () {
 		)
 
 		// 1. A fresh device with the app on it.
-		const device = yield* backends[config.platform].create(spec.runId, config, argent).pipe(Scope.provide(lifetime))
+		const device = yield* backends[config.platform]
+			.create(spec.runId, config, agentDevice)
+			.pipe(Scope.provide(lifetime))
 		const udid = device.id
+		// agent-device's session for the run, bound to the device; every call after this runs in it.
+		yield* agentDevice.call("open", (c) =>
+			c.apps.open({ platform: config.platform, ...(config.platform === "ios" ? { udid } : { serial: udid }) })
+		)
+		yield* Effect.addFinalizer(() => agentDevice.call("close", (c) => c.sessions.close()).pipe(Effect.ignore))
 		if (spec.keep) {
 			yield* Effect.logInfo("device kept", { cleanup: `${device.cleanup}; rm -rf ${workDir}`, id: udid })
 		}
@@ -91,12 +124,65 @@ export const makeDeviceProvider = Effect.gen(function* () {
 
 		const control = (endpoint: string) => (e: unknown) => new ControlError({ endpoint, message: messageOf(e) })
 
-		/** Where argent saved a screenshot at `scale` (1 = full resolution). */
-		const capture = (scale: number) =>
-			argent.call<{ image: string }>("screenshot", { scale, udid }).pipe(Effect.map((r) => r.image))
-		const read = (file: string) => Effect.tryPromise({ catch: failWith("screenshot"), try: () => readFile(file) })
+		/** Takes a screenshot (its longest side at most `maxSize` pixels) and reads it; the file goes once read. */
+		let shots = 0
+		const shotFile = () => {
+			shots += 1
+			return join(workDir, `shot-${shots}.png`)
+		}
+		const capture = (maxSize?: number) => {
+			const file = shotFile()
+			return agentDevice
+				.call("screenshot", (c) => c.capture.screenshot({ path: file, ...(maxSize ? { maxSize } : {}) }))
+				.pipe(
+					Effect.flatMap((r) =>
+						Effect.tryPromise({ catch: failWith("screenshot"), try: () => readFile(r.path) }).pipe(
+							Effect.ensuring(Effect.promise(() => rm(r.path, { force: true })))
+						)
+					)
+				)
+		}
 
-		const screen = pngSize(yield* capture(1).pipe(Effect.flatMap(read)))
+		const screen = pngSize(yield* capture())
+		/**
+		 * The screenshot's area in the device's units, which gestures and the accessibility tree use:
+		 * pixels on Android, so the screenshot itself; points on iOS, so the app's frame in the
+		 * last snapshot that had one.
+		 */
+		let frame: Rect | undefined = config.platform === "android" ? { x: 0, y: 0, ...screen } : undefined
+		const snapshot = agentDevice
+			.call("snapshot", (c) => c.capture.snapshot())
+			.pipe(
+				Effect.tap(({ nodes }) =>
+					Effect.sync(() => {
+						if (config.platform === "ios") {
+							frame = appFrame(nodes) ?? frame
+						}
+					})
+				)
+			)
+		const noFrame = new DeviceError({ message: "no app window on screen to place touches in", operation: "snapshot" })
+		const deviceFrame = Effect.suspend(() => (frame ? Effect.void : snapshot)).pipe(
+			Effect.flatMap(() => (frame ? Effect.succeed(frame) : Effect.fail(noFrame)))
+		)
+		/** Waits until the screen has not changed for 2 s, or 2 minutes pass. */
+		const settle = Effect.gen(function* () {
+			let last: { data: Uint8Array; since: number } | undefined
+			yield* waitUntil(
+				capture(400).pipe(
+					Effect.map((data) => {
+						const now = Date.now()
+						if (!(last && Buffer.from(data).equals(last.data))) {
+							last = { data, since: now }
+						}
+						return now - last.since >= 2000
+					}),
+					Effect.orElseSucceed(() => false)
+				),
+				"500 millis",
+				"120 seconds"
+			)
+		})
 		let cursor = { x: screen.width / 2, y: screen.height / 2 }
 		let lastUrl = ""
 
@@ -104,17 +190,22 @@ export const makeDeviceProvider = Effect.gen(function* () {
 			Effect.gen(function* () {
 				const at = Date.now()
 				const scale = options.width ? Math.min(1, options.width / screen.width) : 1
-				const image = yield* capture(scale)
-				let data: Uint8Array = yield* read(image)
+				let data: Uint8Array = yield* capture(
+					scale < 1 ? Math.round(Math.max(screen.width, screen.height) * scale) : undefined
+				)
 				const size = pngSize(data)
 				let mime: Screenshot["mime"] = "image/png"
 				if (options.format === "jpeg") {
-					const jpg = `${image}.jpg`
+					const png = shotFile()
+					const jpg = `${png}.jpg`
+					yield* Effect.tryPromise({ catch: failWith("jpeg"), try: () => writeFile(png, data) })
 					yield* host.run(
 						"jpeg",
-						`sips -s format jpeg -s formatOptions ${options.quality ?? 80} ${q(image)} --out ${q(jpg)}`
+						`sips -s format jpeg -s formatOptions ${options.quality ?? 80} ${q(png)} --out ${q(jpg)}`
 					)
-					data = yield* read(jpg)
+					data = yield* Effect.tryPromise({ catch: failWith("jpeg"), try: () => readFile(jpg) }).pipe(
+						Effect.ensuring(Effect.promise(() => Promise.all([rm(png, { force: true }), rm(jpg, { force: true })])))
+					)
 					mime = "image/jpeg"
 				}
 				return { actionAt: undefined, at, cursor, data, mime, ...size } satisfies Screenshot
@@ -149,12 +240,12 @@ export const makeDeviceProvider = Effect.gen(function* () {
 					if (action.type === "wait") {
 						yield* Effect.sleep(`${action.ms} millis`)
 					} else {
-						const g = gestureFor(action, screen)
+						const g = gestureFor(action, screen, yield* deviceFrame)
 						if (g && "unsupported" in g) {
 							return yield* new DeviceError({ message: g.unsupported, operation: action.type })
 						}
 						if (g) {
-							yield* argent.call(g.tool, { ...g.args, udid })
+							yield* perform(agentDevice, device.pressKey, g)
 						}
 						if ("x" in action && action.x !== undefined && action.y !== undefined) {
 							cursor = action.type === "drag" ? { x: action.to_x, y: action.to_y } : { x: action.x, y: action.y }
@@ -185,15 +276,16 @@ export const makeDeviceProvider = Effect.gen(function* () {
 						return { at, error: opened.failure.message, status: null, url }
 					}
 					// Let the app load what the link opens (a dev build downloads its JS bundle) before anyone looks.
-					yield* argent.call("await-screen-idle", { minStableMs: 2000, timeoutMs: 120_000, udid }).pipe(Effect.ignore)
+					yield* settle
 					return { at, status: null, url }
 				}).pipe(Effect.mapError(control("navigate"))),
 			network: "host",
 			networkEvents: Effect.succeed([]),
 			pageSnapshot: (maxText) =>
-				argent.call<{ description: string }>("describe", { udid }).pipe(
-					Effect.map(({ description }) => ({
-						...parseScreenTree(description, screen, maxText),
+				snapshot.pipe(
+					Effect.flatMap(({ nodes }) => (frame ? Effect.succeed({ at: frame, nodes }) : Effect.fail(noFrame))),
+					Effect.map(({ at, nodes }) => ({
+						...parseScreenTree(nodes, at, screen, maxText),
 						title: "",
 						url: lastUrl,
 						viewport: { h: screen.height, w: screen.width, x: 0, y: 0 },
