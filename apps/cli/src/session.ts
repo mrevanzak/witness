@@ -283,7 +283,9 @@ const findSession = Effect.fnUntraced(function* (run: Option.Option<string>, run
 		return path.resolve(run.value)
 	}
 	const root = path.resolve(runsDir)
-	const names = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => [] as string[]))
+	const runs = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => [] as string[]))
+	// A run that checks iOS and Android at once has a session per phone, in <run>/ios and <run>/android.
+	const names = runs.flatMap((id) => [id, path.join(id, "ios"), path.join(id, "android")])
 	const open = yield* Effect.filter(names, (name) =>
 		fs.exists(path.join(root, name, RUN_FILES.driver)).pipe(Effect.orElseSucceed(() => false))
 	)
@@ -445,7 +447,7 @@ export const DAEMON_ENV = "WITNESS_SESSION_RUN_ID"
  * Re-runs this command detached with a fixed run id, follows its log until the
  * session is ready or the run ends, and returns the exit code for the caller.
  */
-export const launchSession = Effect.fn("launchSession")(function* (runsDir: string) {
+export const launchSession = Effect.fn("launchSession")(function* (runsDir: string, lanes: readonly string[] = []) {
 	const fs = yield* FileSystem.FileSystem
 	const path = yield* Path.Path
 	const id = newRunId(new Date(yield* Clock.currentTimeMillis))
@@ -474,7 +476,12 @@ export const launchSession = Effect.fn("launchSession")(function* (runsDir: stri
 			yield* Console.log(log.slice(from).trimEnd())
 		}
 	})
-	while (!(yield* fs.exists(path.join(dir, RUN_FILES.driver)))) {
+	// Each lane (an iOS and an Android run at once) has its own endpoint in <dir>/<lane>.
+	const dirs = lanes.length ? lanes.map((lane) => path.join(dir, lane)) : [dir]
+	const allOpen = Effect.forEach(dirs, (d) => fs.exists(path.join(d, RUN_FILES.driver))).pipe(
+		Effect.map((open) => open.every(Boolean))
+	)
+	while (!(yield* allOpen)) {
 		yield* follow
 		if (yield* Deferred.isDone(exited)) {
 			yield* Console.error(
@@ -484,9 +491,16 @@ export const launchSession = Effect.fn("launchSession")(function* (runsDir: stri
 		}
 		yield* Effect.sleep("500 millis")
 	}
-	const client = yield* connect(dir)
-	const watched = followSession(dir, client, 0, Option.none()).pipe(
-		Effect.raceFirst(Effect.forever(follow.pipe(Effect.andThen(Effect.sleep("500 millis")))))
+	const watched = Effect.forEach(dirs, (d, i) =>
+		Effect.gen(function* () {
+			if (lanes.length) {
+				yield* Console.log(`\n=== ${lanes[i]}: drive it with \`witness act --run ${d} <action> ...\``)
+			}
+			return yield* followSession(d, yield* connect(d), 0, Option.none())
+		})
+	).pipe(Effect.raceFirst(Effect.forever(follow.pipe(Effect.andThen(Effect.sleep("500 millis"))))))
+	return yield* watched.pipe(
+		Effect.tap(() => follow),
+		Effect.map((codes) => Math.max(...codes))
 	)
-	return yield* watched.pipe(Effect.tap(() => follow))
 })

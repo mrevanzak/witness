@@ -174,7 +174,11 @@ env: { CI: "1" }
 
 **Slim devices.** With [simslim](https://github.com/MobAI-App/simslim) (iOS) or [avdslim](https://github.com/kdbhalala/avdslim) (Android) on your PATH, the device boots without the background services a test run doesn't need: about a third of a simulator's memory, and an emulator at 1536 MB with `-lowram`. `device.services` lists what your app needs left on: simslim categories on iOS (default `store, web`: push and universal links) and avdslim `--skip` groups on Android (default `location`). `witness run --services photos` adds what one change needs. On Android, a Google APIs system image beats a Google Play one, which runs the Play Store's updaters and blocks `adb root`.
 
-Not yet: physical phones, `services`, walkthroughs, `eval`, console capture, the live view, and `--parallel` (the commits share the dev server's port, so they run in order).
+The live view shows the phone's screen, refreshed frame by frame. Take over is for the Linux desktop only; to tap by hand, use the Simulator or emulator window.
+
+**iOS and Android at once.** Keep one config per platform and pass both: `witness run --config ios.yaml --config android.yaml …`. Each platform is a whole run of its own, in `<runDir>/ios/` and `<runDir>/android/` (each with its own verdict, recording and before/ run), and one live page shows both phones side by side. Both dev servers start at the same time, so give each config its own port (`--port 8099` and `--port 8098`, with `health`, `url` and any `adb reverse` to match). In a session, each phone takes its own commands: `witness act --run <runDir>/ios …` and `witness act --run <runDir>/android …`. The exit code is the worse of the two.
+
+Not yet: physical phones, `services`, walkthroughs, `eval`, console capture, and `--parallel` (the commits share the dev server's port, so they run in order).
 
 ## The CLI
 

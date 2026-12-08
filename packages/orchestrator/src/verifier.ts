@@ -375,6 +375,7 @@ const runSide = (opts: VerifyOptions, side: Side) =>
 				})
 				yield* run.log("computer.created", {
 					id: computer.id.slice(0, 12),
+					kind: computer.kind,
 					liveView: computer.liveView,
 					network: computer.network,
 					...Option.match(device, { onNone: () => ({}), onSome: (d) => ({ services: d.services }) }),

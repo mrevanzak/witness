@@ -20,7 +20,12 @@ type Declared = { readonly description: string; readonly id: string; readonly ki
 export type LiveEventData = {
 	readonly "boot.blocked": { readonly message: string; readonly stage: string }
 	readonly "boot.setup": { readonly cmd: string; readonly ms: number }
-	readonly "computer.created": { readonly id: string; readonly liveView: string | undefined; readonly network: string }
+	readonly "computer.created": {
+		readonly id: string
+		readonly kind: "desktop" | "phone"
+		readonly liveView: string | undefined
+		readonly network: string
+	}
 	readonly "criterion.declared": Declared
 	readonly "plan.done": { readonly criteria: readonly Declared[] }
 	readonly "run.blocked": { readonly message: string; readonly reason: string }
@@ -38,10 +43,14 @@ export type LiveEventData = {
 }
 type LogData<E extends string> = E extends keyof LiveEventData ? LiveEventData[E] : Record<string, unknown>
 
-/** What a live viewer receives: run log events and steps, redacted, in order. */
-export type LiveEvent =
+/**
+ * What a live viewer receives: run log events and steps, redacted, in order. `lane` names
+ * the run it came from when one page shows several at once (`ios`, `android`).
+ */
+export type LiveEvent = (
 	| { readonly type: "log"; readonly at: string; readonly event: string; readonly data: Record<string, unknown> }
 	| { readonly type: "step"; readonly step: Record<string, unknown> }
+) & { readonly lane?: string }
 
 export type Publish = (event: LiveEvent) => Effect.Effect<void>
 const noPublish: Publish = () => Effect.void

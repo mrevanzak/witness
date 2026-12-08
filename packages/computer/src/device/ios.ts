@@ -164,6 +164,11 @@ export const makeIos = (host: Host): Backend => {
 
 		return {
 			cleanup: `xcrun simctl delete ${udid}`,
+			// simctl takes `-` and /dev/stdout as file names (it writes a file called `-`), so the frame goes through a temp file.
+			frame: {
+				cmd: `f=$(mktemp -t witness-frame) && xcrun simctl io ${udid} screenshot --type=jpeg "$f" >/dev/null 2>&1 && cat "$f"; s=$?; rm -f "$f"; exit $s`,
+				type: "image/jpeg",
+			},
 			id: udid,
 			// Right after boot iOS can drop a deep link, so it is sent again (three tries) until its
 			// "Open in" prompt shows. (Launching the app first does not help: a dev build still

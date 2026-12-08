@@ -6,7 +6,9 @@ import { EXIT_ERROR, EXIT_USAGE, loadRunPair, pairRuns, pairSides } from "@witne
 import {
 	exitCodeOfResult,
 	Git,
+	type LiveEvent,
 	modelFor,
+	newRunId,
 	type RunOutcome,
 	runLayer,
 	type SpecOptions,
@@ -15,13 +17,14 @@ import {
 	verify,
 } from "@witness/orchestrator"
 import { renderRun } from "@witness/renderer"
-import { Config, Console, Effect, Layer, Option, Path, Schema } from "effect"
+import { Config, Console, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import pkg from "../package.json" with { type: "json" }
 import { buildImage } from "./image.ts"
 import { init } from "./init.ts"
+import { type Lane, lanesOf } from "./lanes.ts"
 import { startLive } from "./live.ts"
 import { publish } from "./publish.ts"
 import { noReportOptions, writeReport } from "./report.ts"
@@ -56,8 +59,10 @@ const runFlags = {
 		Flag.withDefault(false)
 	),
 	config: Flag.String("config").pipe(
-		Flag.withDescription("witness.yaml outside the repo (may stage host files and secret env)"),
-		Flag.optional
+		Flag.between(0, 2),
+		Flag.withDescription(
+			"witness.yaml outside the repo (may stage host files and secret env). Give it twice, an iOS and an Android config of one device app, to check both phones at once"
+		)
 	),
 	cpus: Flag.Int("cpus").pipe(Flag.withDefault(2)),
 	keep: Flag.Boolean("keep").pipe(
@@ -217,79 +222,119 @@ const printOutcome = Effect.fnUntraced(function* (o: RunOutcome, heading: string
 	}
 })
 
+/** What a lane runs, and the session hooks it has when it takes `witness act` commands. */
+type PreparedLane = {
+	readonly finished: Effect.Effect<void>
+	readonly mode: VerifyMode
+	readonly takeover: ((human: boolean) => Effect.Effect<void>) | undefined
+}
+
 const run = Command.make(
 	"run",
 	runFlags,
 	Effect.fn(function* (f) {
+		const fs = yield* FileSystem.FileSystem
 		const path = yield* Path.Path
 		const mode = yield* runModeOf(f)
+		const lanes = yield* lanesOf(f.config).pipe(Effect.mapError((e) => new UsageError({ message: e.message })))
 		const runsDir = yield* runsDirFor(f.runsDir)
 		const daemonRunId = Option.fromUndefinedOr(process.env[DAEMON_ENV])
 		if (mode._tag === "Session" && Option.isNone(daemonRunId)) {
-			return yield* setExit(yield* launchSession(runsDir))
+			return yield* setExit(
+				yield* launchSession(
+					runsDir,
+					lanes.flatMap((l) => (l.name ? [l.name] : []))
+				)
+			)
 		}
 		yield* ComputerProvider.use((p) => p.cleanupOrphans).pipe(Effect.ignore)
 
-		// A session's process serves `witness act` for the whole run; `finished` tells waiting clients it's over.
-		const prepared =
-			mode._tag === "Session"
-				? yield* sessionHost(
-						path.resolve(
-							runsDir,
-							Option.getOrElse(daemonRunId, () => "")
-						),
-						mode.idleMs
-					).pipe(
-						Effect.map((host) => ({
-							finished: host.finished,
-							mode: { _tag: "Session", program: host.program } as const,
-							takeover: host.takeover,
-						}))
-					)
-				: { finished: Effect.void, mode: verifyModeOf(mode), takeover: undefined }
-		const verifyMode: VerifyMode = prepared.mode
-		const live = f.live ? Option.some(yield* openLive(prepared.takeover)) : Option.none()
-		const outcome: VerifyOutcome = yield* verify({
-			base: f.base,
-			configPath: f.config,
-			cpus: f.cpus,
-			enableVnc: f.vnc || f.live,
-			keep: f.keep,
-			memoryGb: f.memoryGb,
-			mode: verifyMode,
-			onComputer: (c) => (c.liveView && !f.live ? Console.log(`desktop (noVNC): ${c.liveView}`) : Effect.void),
-			parallel: f.parallel,
-			ref: f.ref,
-			repo: f.repo,
-			services: Option.match(f.services, {
-				onNone: () => [],
-				onSome: (s) =>
-					s
-						.split(",")
-						.map((x) => x.trim())
-						.filter(Boolean),
-			}),
-			states: f.states,
-			task: mode._tag === "BootOnly" ? "boot only" : mode.task,
-		}).pipe(
-			Effect.provide(
-				runLayer(
-					runsDir,
-					Option.getOrUndefined(daemonRunId),
-					Option.match(live, { onNone: () => undefined, onSome: (l) => l.publish })
-				).pipe(Layer.provideMerge(modelFor(verifyMode)))
-			)
-		)
-		yield* prepared.finished
+		// Lanes share one run folder (<runDir>/ios, <runDir>/android), so they need its id up front.
+		const runId = Option.getOrUndefined(daemonRunId) ?? (lanes.length > 1 ? newRunId(new Date()) : undefined)
+		const runDir = path.resolve(runsDir, runId ?? "")
+		const laneDir = (lane: Lane) => path.resolve(runDir, lane.name ?? "")
 
-		// The before run is evidence only; the exit code is the change's verdict.
-		if (Option.isSome(outcome.before)) {
-			yield* printOutcome(outcome.before.value, "before (base commit): ")
-			yield* Console.log("")
+		// A session's process serves `witness act` for the whole run, one endpoint per lane;
+		// `finished` tells that lane's waiting clients it's over.
+		const prepared = yield* Effect.forEach(lanes, (lane) =>
+			mode._tag === "Session"
+				? fs.makeDirectory(laneDir(lane), { recursive: true }).pipe(
+						Effect.andThen(sessionHost(laneDir(lane), mode.idleMs)),
+						Effect.map(
+							(host): PreparedLane => ({
+								finished: host.finished,
+								mode: { _tag: "Session", program: host.program },
+								takeover: host.takeover,
+							})
+						)
+					)
+				: Effect.succeed<PreparedLane>({ finished: Effect.void, mode: verifyModeOf(mode), takeover: undefined })
+		)
+		// Take over is for a lone desktop; phones are driven from the session.
+		const live = f.live
+			? Option.some(yield* openLive(lanes.length === 1 ? prepared[0].takeover : undefined))
+			: Option.none()
+		const outcomes: readonly VerifyOutcome[] = yield* Effect.forEach(
+			lanes,
+			(lane, i) => {
+				const { finished, mode: verifyMode } = prepared[i]
+				const laneName = lane.name
+				const toLive = Option.match(live, {
+					onNone: () => undefined,
+					onSome: (l) => (laneName ? (e: LiveEvent) => l.publish({ ...e, lane: laneName }) : l.publish),
+				})
+				const layer = laneName
+					? runLayer(runDir, `${runId}-${laneName}`, toLive, laneName)
+					: runLayer(runsDir, runId, toLive)
+				return verify({
+					base: f.base,
+					configPath: lane.config,
+					cpus: f.cpus,
+					enableVnc: f.vnc || f.live,
+					keep: f.keep,
+					memoryGb: f.memoryGb,
+					mode: verifyMode,
+					onComputer: (c) =>
+						c.liveView && !f.live
+							? Console.log(`${c.kind === "phone" ? "screen" : "desktop (noVNC)"}: ${c.liveView}`)
+							: Effect.void,
+					parallel: f.parallel,
+					ref: f.ref,
+					repo: f.repo,
+					services: Option.match(f.services, {
+						onNone: () => [],
+						onSome: (s) =>
+							s
+								.split(",")
+								.map((x) => x.trim())
+								.filter(Boolean),
+					}),
+					states: f.states,
+					task: mode._tag === "BootOnly" ? "boot only" : mode.task,
+				}).pipe(
+					Effect.provide(layer.pipe(Layer.provideMerge(modelFor(verifyMode)))),
+					Effect.tap(() => finished)
+				)
+			},
+			{ concurrency: "unbounded" }
+		)
+
+		for (const [i, outcome] of outcomes.entries()) {
+			const name = lanes[i].name
+			const tag = name ? `${name} · ` : ""
+			if (i > 0) {
+				yield* Console.log("")
+			}
+			// The before run is evidence only; the exit code is the change's verdict.
+			if (Option.isSome(outcome.before)) {
+				yield* printOutcome(outcome.before.value, `${tag}before (base commit): `)
+				yield* Console.log("")
+			}
+			yield* printOutcome(outcome, `${tag}${Option.isSome(outcome.before) ? "after (the change): " : ""}`)
+			yield* Console.log(`run dir: ${outcome.runDir}`)
 		}
-		yield* printOutcome(outcome, Option.isSome(outcome.before) ? "after (the change): " : "")
-		yield* Console.log(`run dir: ${outcome.runDir}`)
-		yield* setExit(exitCodeOfResult(outcome.result))
+		// Both phones must pass: the worst lane's code.
+		yield* setExit(Math.max(...outcomes.map((o) => exitCodeOfResult(o.result))))
 	}, Effect.scoped)
 ).pipe(Command.withDescription("Verify a change: boot it in a fresh computer, check it, record it, write a verdict"))
 

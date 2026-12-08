@@ -118,6 +118,8 @@ export type Device = {
 	openLink: (url: string) => Effect.Effect<void, DeviceError>
 	/** Presses a key that is not text (agent-device only types text). */
 	pressKey: (key: Key) => Effect.Effect<void, DeviceError>
+	/** A shell command that writes the current screen as an image to stdout, for the live view, and its media type. */
+	readonly frame: { readonly cmd: string; readonly type: string }
 	/** Starts recording the screen to `file` (any container ffmpeg reads). */
 	record: (file: string) => Effect.Effect<Recording, DeviceError>
 	/** The recording's file extension. */

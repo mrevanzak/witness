@@ -253,6 +253,7 @@ export const makeAndroid = (host: Host): Backend => {
 
 		return {
 			cleanup: `adb -s ${serial} emu kill; avdmanager delete avd -n ${name}`,
+			frame: { cmd: `${adb()} -s ${serial} exec-out screencap -p`, type: "image/png" },
 			id: serial,
 			openLink: (url) => agentDevice.call("open", (c) => c.apps.open({ app: url })).pipe(Effect.asVoid),
 			pressKey: (key) =>

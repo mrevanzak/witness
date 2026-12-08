@@ -6,7 +6,10 @@
 //
 // shortcut: simulators and emulators only; physical phones are next.
 
+import { execFile } from "node:child_process"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { DeviceConfig } from "@witness/domain"
@@ -26,6 +29,9 @@ import { makeExec } from "./server/exec.ts"
 
 export { pickDeviceType, pickImage } from "./device/android.ts"
 export { pickSimulator } from "./device/ios.ts"
+
+/** One live-view frame: raw bytes, at most 10 s (a busy emulator can be slow to answer). */
+const FRAME_EXEC = { encoding: "buffer", maxBuffer: 64_000_000, timeout: 10_000 } as const
 
 const pngSize = (png: Uint8Array) => {
 	const b = Buffer.from(png)
@@ -121,6 +127,33 @@ export const makeDeviceProvider = Effect.gen(function* () {
 			keepSpawned: spec.keep === true,
 			shell: ["sh", "-c"],
 		}).pipe(Effect.provideService(Artifacts, files), onMac)
+
+		// The live view: every GET answers with the screen as it is now; the page asks again once a frame shows.
+		const liveView = spec.enableVnc
+			? yield* Effect.acquireRelease(
+					Effect.sync(() =>
+						createServer((_req, res) => {
+							execFile("sh", ["-c", device.frame.cmd], FRAME_EXEC, (err, image) => {
+								if (err) {
+									res.writeHead(503).end()
+									return
+								}
+								res.writeHead(200, { "cache-control": "no-store", "content-type": device.frame.type }).end(image)
+							})
+						})
+					),
+					(server) => Effect.sync(() => server.close())
+				).pipe(
+					Effect.flatMap((server) =>
+						Effect.callback<string>((resume) => {
+							server.listen(0, "127.0.0.1", () => {
+								const { port } = server.address() as AddressInfo
+								resume(Effect.succeed(`http://127.0.0.1:${port}/`))
+							})
+						})
+					)
+				)
+			: undefined
 
 		const control = (endpoint: string) => (e: unknown) => new ControlError({ endpoint, message: messageOf(e) })
 
@@ -261,7 +294,7 @@ export const makeDeviceProvider = Effect.gen(function* () {
 			health: Effect.sync((): Health => ({ browser: true, recording: Option.isSome(recording) })),
 			id: udid,
 			kind: "phone",
-			liveView: undefined,
+			liveView,
 			logs: (file, tail = 200) =>
 				files.tail(file, tail).pipe(
 					Effect.catchTag("ArtifactNotFoundError", () => Effect.succeed("")),
