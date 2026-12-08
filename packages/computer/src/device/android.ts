@@ -254,7 +254,7 @@ export const makeAndroid = (host: Host): Backend => {
 		return {
 			cleanup: `adb -s ${serial} emu kill; avdmanager delete avd -n ${name}`,
 			id: serial,
-			openLink: (url) => agentDevice.call("open", (c) => c.apps.open({ url })).pipe(Effect.asVoid),
+			openLink: (url) => agentDevice.call("open", (c) => c.apps.open({ app: url })).pipe(Effect.asVoid),
 			pressKey: (key) =>
 				host.run("key", `${adb()} -s ${serial} shell input keyevent ${KEYCODE[key]}`).pipe(Effect.asVoid),
 			record,

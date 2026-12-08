@@ -170,7 +170,7 @@ export const makeIos = (host: Host): Backend => {
 			// starting up ignores the link.)
 			openLink: (url) =>
 				agentDevice
-					.call("open", (c) => c.apps.open({ url }))
+					.call("open", (c) => c.apps.open({ app: url }))
 					.pipe(
 						Effect.andThen(waitUntil(answerPrompt, "500 millis", "5 seconds")),
 						Effect.repeat({ times: 2, until: (opened) => opened }),

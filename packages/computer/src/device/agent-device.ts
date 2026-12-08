@@ -27,7 +27,11 @@ export type ScreenNode = {
 /** The part of agent-device's client witness uses; every call runs in the run's session. */
 export type Client = {
 	apps: {
-		open: (o: { platform?: DeviceConfig["platform"]; udid?: string; serial?: string; url?: string }) => Promise<unknown>
+		/**
+		 * Binds the session to a device, or opens `app` (an app or a deep link) in it. A deep link
+		 * goes in `app`: agent-device's `url` only rides along with an `app`, and alone opens nothing.
+		 */
+		open: (o: { platform?: DeviceConfig["platform"]; udid?: string; serial?: string; app?: string }) => Promise<unknown>
 	}
 	sessions: { close: (o?: object) => Promise<unknown> }
 	capture: {
