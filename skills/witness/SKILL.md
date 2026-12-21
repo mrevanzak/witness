@@ -105,7 +105,7 @@ witness render <runDir>        # polished.mp4 (<60 s, zoom, captions, verdict mo
 witness report <runDir>        # report.md: "## Manual verification", stills, walkthrough, notes
 ```
 
-With a `before/` run, `render` renders both videos (labelled before and after) and `report` writes a before/after report: each still next to its before, both verdicts per criterion, both videos, with the media it links copied into `<runDir>/media/`. For two runs made separately: `witness compare <beforeRun> <afterRun> --out <dir> --preview "…"`. Notes say what was pre-existing, set up for the run, or not verified, and why.
+With a `before/` run, `render` renders both videos (labelled before and after) and `report` writes a before/after report: each still next to its before, both verdicts per criterion, both videos, linking the base commit's media where it is (`./before/stills/…`). For two runs made separately: `witness compare <beforeRun> <afterRun> --out <dir> --preview "…"`, which copies the media it links into `<dir>/media/` so the folder stands alone. Notes say what was pre-existing, set up for the run, or not verified, and why.
 
 **Done** = every criterion has a status backed by a still you read (on the base commit too, unless it couldn't boot), `polished.mp4` plays, and the report links only files that exist. Give the user the verdict, the report path, and the media paths.
 
