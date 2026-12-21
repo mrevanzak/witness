@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { DeviceConfig } from "@witness/domain"
-import { Effect, FileSystem, Option, Path, Scope } from "effect"
+import { Effect, FileSystem, Option, Path, Schedule, Scope } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { type Computer, type ComputerSpec, ControlError, DeviceError } from "./computer.ts"
 import { type AgentDevice, loadAgentDevice, type Rect } from "./device/agent-device.ts"
@@ -180,6 +180,8 @@ export const makeDeviceProvider = Effect.gen(function* () {
 			return agentDevice
 				.call("screenshot", (c) => c.capture.screenshot({ path: file, ...(maxSize ? { maxSize } : {}) }))
 				.pipe(
+					// A busy emulator's screencap now and then comes back without an image.
+					Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 2 }),
 					Effect.flatMap((r) =>
 						Effect.tryPromise({ catch: failWith("screenshot"), try: () => readFile(r.path) }).pipe(
 							Effect.ensuring(Effect.promise(() => rm(r.path, { force: true })))
