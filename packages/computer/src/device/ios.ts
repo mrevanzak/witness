@@ -1,5 +1,6 @@
 // iOS: a fresh simulator per run (simctl), slimmed by simslim when it's installed,
 // recorded with `simctl io recordVideo`.
+import { join } from "node:path"
 import { Effect, Option, Scope, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { DeviceError } from "../computer.ts"
@@ -16,6 +17,12 @@ type SimRuntime = {
 	readonly platform?: string
 	readonly version: string
 	readonly supportedDeviceTypes?: ReadonlyArray<{ identifier: string; name: string; productFamily?: string }>
+}
+
+/** The dev server an Expo dev client link (`<scheme>://expo-development-client/?url=<server>`) opens, if it is one. Pure. */
+export const devClientServer = (link: string): string | undefined => {
+	const query = /^[a-z][a-z0-9+.-]*:\/\/expo-development-client\/?\?(.*)$/i.exec(link)?.[1]
+	return query === undefined ? undefined : (new URLSearchParams(query).get("url") ?? undefined)
 }
 
 const versionKey = (v: string) => v.split(".").map((n) => n.padStart(4, "0"))
@@ -100,6 +107,10 @@ export const makeIos = (host: Host): Backend => {
 		}
 		yield* simctl("bootstatus", `bootstatus ${q(udid)} -b`, 300_000)
 		yield* simctl("install", `install ${q(udid)} ${q(device.app)}`, 300_000)
+		const bundleId = yield* host.run(
+			"bundleId",
+			`plutil -extract CFBundleIdentifier raw ${q(join(device.app, "Info.plist"))}`
+		)
 
 		/**
 		 * Taps "Open" on iOS's "Open in <app>?" prompt that a deep link raises; false if it is not up.
@@ -170,17 +181,23 @@ export const makeIos = (host: Host): Backend => {
 				type: "image/jpeg",
 			},
 			id: udid,
-			// Right after boot iOS can drop a deep link, so it is sent again (three tries) until its
-			// "Open in" prompt shows. (Launching the app first does not help: a dev build still
-			// starting up ignores the link.)
-			openLink: (url) =>
-				agentDevice
-					.call("open", (c) => c.apps.open({ app: url }))
-					.pipe(
-						Effect.andThen(waitUntil(answerPrompt, "500 millis", "5 seconds")),
-						Effect.repeat({ times: 2, until: (opened) => opened }),
-						Effect.asVoid
-					),
+			openLink: (url) => {
+				// An Expo dev client takes its dev server as a launch argument, so there is no "Open in"
+				// prompt; agent-device's tap on that prompt closes it without opening the link.
+				const server = devClientServer(url)
+				// shortcut: other deep links still go through that prompt; answer it some other way once one needs it.
+				// Right after boot iOS can drop a deep link, so it is sent again (three tries) until its
+				// "Open in" prompt shows.
+				const open: Effect.Effect<unknown, DeviceError> = server
+					? simctl("launch", `launch --terminate-running-process ${q(udid)} ${q(bundleId)} --initialUrl ${q(server)}`)
+					: simctl("openurl", `openurl ${q(udid)} ${q(url)}`).pipe(
+							Effect.andThen(waitUntil(answerPrompt, "500 millis", "5 seconds")),
+							Effect.repeat({ times: 2, until: (opened) => opened })
+						)
+				// Then the session targets the running app (this doesn't relaunch it). Without that,
+				// agent-device's next tap brings its runner app to the front.
+				return open.pipe(Effect.andThen(agentDevice.call("open", (c) => c.apps.open({ app: bundleId }))), Effect.asVoid)
+			},
 			pressKey: (key) => {
 				const text = KEY_TEXT[key]
 				return text === undefined

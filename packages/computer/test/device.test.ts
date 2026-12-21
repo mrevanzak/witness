@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { retriable } from "../src/device/agent-device.ts"
 import { gestureFor } from "../src/device/gestures.ts"
 import { isCredential, waitUntil } from "../src/device/host.ts"
+import { devClientServer } from "../src/device/ios.ts"
 import { appFrame, parseScreenTree } from "../src/device/screen-tree.ts"
 import { pickDeviceType, pickImage, pickSimulator } from "../src/device-provider.ts"
 
@@ -236,4 +237,16 @@ describe("waitUntil", () => {
 			assert.isFalse(yield* waitUntil(Effect.succeed(false), "5 millis", "30 millis"))
 		})
 	)
+})
+
+describe("devClientServer", () => {
+	it("reads the dev server out of an Expo dev client link", () => {
+		assert.strictEqual(
+			devClientServer("myapp-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8099"),
+			"http://127.0.0.1:8099"
+		)
+	})
+	it("leaves other deep links alone", () => {
+		assert.strictEqual(devClientServer("myapp://masjid/42"), undefined)
+	})
 })
