@@ -43,9 +43,37 @@ export const referencedMedia = (markdown: string): readonly string[] => [...new 
  */
 export const embedVideos = (markdown: string): string => markdown.replace(VIDEO_LINE, "![Walkthrough]($1)")
 
+const LANE_TITLES: Record<string, string> = { android: "Android", ios: "iOS" }
+
+/**
+ * One section from several reports, e.g. an iOS and an Android run: each under a heading
+ * named after its folder, its ./media pointing into that folder. Pure.
+ */
+export const combineReports = (reports: readonly { readonly folder: string; readonly markdown: string }[]): string =>
+	[
+		"## Manual verification",
+		...reports.map(({ folder, markdown }) => {
+			const body = markdown
+				.replace(/^\s*## Manual verification\s*\n/, "")
+				.replace(MEDIA, (ref) => `./${folder}/${ref.slice(2)}`)
+			return `### ${LANE_TITLES[folder] ?? folder}\n\n${body.trim()}`
+		}),
+	].join("\n\n")
+
+/** The deepest folder that holds every one of `dirs` (absolute paths). Pure. */
+export const sharedFolder = (dirs: readonly string[]): string => {
+	const [first = [], ...rest] = dirs.map((d) => d.split("/"))
+	let depth = 0
+	while (depth < first.length && rest.every((p) => p[depth] === first[depth])) {
+		depth += 1
+	}
+	return first.slice(0, depth).join("/") || "/"
+}
+
 export const publish = Effect.fn("publish")(function* (o: {
 	readonly pr: string
-	readonly report: string
+	/** One report, or one per phone (folders named ios/android get those headings). */
+	readonly report: readonly string[]
 	readonly repo: string
 	readonly mode: "auto" | "description" | "comment"
 	readonly dryRun: boolean
@@ -60,10 +88,15 @@ export const publish = Effect.fn("publish")(function* (o: {
 			Effect.mapError((e) => new PublishError({ message: `gh ${args[0]}: ${e.message}` }))
 		)
 
-	const report = path.resolve(o.report)
-	const base = path.dirname(report)
-	// Body files live beside the report: gh resolves their ./references from there.
-	const md = embedVideos(yield* fs.readFileString(report))
+	const dirs = o.report.map((r) => path.dirname(path.resolve(r)))
+	// Body files live in the reports' folder (or the one holding them all): gh resolves their ./references from there.
+	const base = sharedFolder(dirs)
+	const texts = yield* Effect.forEach(o.report, (r) => fs.readFileString(path.resolve(r)))
+	const md = embedVideos(
+		texts.length === 1
+			? texts[0]
+			: combineReports(texts.map((markdown, i) => ({ folder: path.relative(base, dirs[i]), markdown })))
+	)
 	const files = referencedMedia(md).map((ref) => ({ abs: path.join(base, ref), ref }))
 	for (const f of files) {
 		if (!(yield* fs.exists(f.abs))) {

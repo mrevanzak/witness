@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { END, embedVideos, placeSection, referencedMedia, START } from "../src/publish.ts"
+import { combineReports, END, embedVideos, placeSection, referencedMedia, START, sharedFolder } from "../src/publish.ts"
 
 describe("placeSection", () => {
 	it("inserts above a bot footer", () => {
@@ -31,5 +31,28 @@ describe("embedVideos", () => {
 		expect(embedVideos("Walkthrough:\n\n./polished.mp4\n\nsee ./polished.mp4 here\n![a](./b.png)")).toBe(
 			"Walkthrough:\n\n![Walkthrough](./polished.mp4)\n\nsee ./polished.mp4 here\n![a](./b.png)"
 		)
+	})
+})
+
+describe("combineReports", () => {
+	it("puts each phone's report under its own heading, with media from its folder", () => {
+		const ios = "## Manual verification\n\n![C1 pass](./before/c1-pass.png)\n\n![C1 pass](./c1-pass.png)\n"
+		const android = "## Manual verification\n\n![C1 pass](./c1-pass.png)\n"
+		expect(
+			combineReports([
+				{ folder: "ios", markdown: ios },
+				{ folder: "android", markdown: android },
+			])
+		).toBe(
+			"## Manual verification\n\n### iOS\n\n![C1 pass](./ios/before/c1-pass.png)\n\n![C1 pass](./ios/c1-pass.png)\n\n### Android\n\n![C1 pass](./android/c1-pass.png)"
+		)
+	})
+})
+
+describe("sharedFolder", () => {
+	it("finds the folder holding every report", () => {
+		expect(sharedFolder(["/runs/r1/ios", "/runs/r1/android"])).toBe("/runs/r1")
+		expect(sharedFolder(["/runs/r1/ios"])).toBe("/runs/r1/ios")
+		expect(sharedFolder(["/a/x", "/b/x"])).toBe("/")
 	})
 })

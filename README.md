@@ -195,7 +195,7 @@ The skill drives the `witness` CLI, and you can run it yourself too, from script
 | `witness report <run>` | write `report.md`, a before/after report when the run has a `before/` |
 | `witness compare <before> <after> --out <dir>` | a before/after report from two separate runs |
 | `witness upload <run>` | publish a hosted report and print its URL |
-| `witness publish --pr <n> --report <file>` | put a report in your PR's description, or comment on someone else's PR |
+| `witness publish --pr <n> --report <file>` | put a report in your PR's description, or comment on someone else's PR; repeat `--report` (one per phone) for one section with each |
 | `witness cleanup` | remove computers and networks left behind by crashed runs (running ones are kept) |
 
 `witness run` exits with 0 for pass, 1 for fail, 2 for blocked, 3 for usage errors and 4 when something else stopped it (Docker down, a failed upload).

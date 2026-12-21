@@ -452,7 +452,12 @@ const publishCmd = Command.make(
 		mode: Flag.Literals("mode", ["auto", "description", "comment"]).pipe(Flag.withDefault("auto")),
 		pr: Flag.String("pr").pipe(Flag.withDescription("PR number")),
 		repo: Flag.String("repo").pipe(Flag.withDefault(".")),
-		report: Flag.String("report").pipe(Flag.withDescription("report.md to publish")),
+		report: Flag.String("report").pipe(
+			Flag.between(1, 8),
+			Flag.withDescription(
+				"report.md to publish; give one per phone (e.g. <runDir>/ios/report.md and <runDir>/android/report.md) for one section with both"
+			)
+		),
 	},
 	Effect.fn(function* (f) {
 		yield* publish(f)

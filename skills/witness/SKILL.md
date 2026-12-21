@@ -125,7 +125,7 @@ witness publish --pr <N> --report <report.md> --repo <repo> --dry-run
 witness publish --pr <N> --report <report.md> --repo <repo>
 ```
 
-Hands every `./file` the report references to `gh pr edit`/`gh pr comment --attach`, which uploads it and points the reference at its GitHub URL. A video alone on a line becomes a player.
+Hands every `./file` the report references to `gh pr edit`/`gh pr comment --attach`, which uploads it and points the reference at its GitHub URL. A video alone on a line becomes a player. A run on iOS and Android has a report per phone; pass both (`--report <runDir>/ios/report.md --report <runDir>/android/report.md`) for one section with an iOS and an Android heading, since a second publish replaces the first. A phone checked on another Mac works the same once its run folder is copied in as `<runDir>/ios` or `<runDir>/android`.
 
 **hosted:**
 
