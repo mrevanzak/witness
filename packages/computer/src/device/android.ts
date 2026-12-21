@@ -71,18 +71,29 @@ const isFree = (port: number) =>
 		s.listen(port, "127.0.0.1", () => s.close(() => done(true)))
 	})
 
-/** An even console port; adb uses it and the next one, both free. */
-const freePort = Effect.tryPromise({
-	catch: failWith("ports"),
-	try: async () => {
-		for (let port = 5560; port <= 5680; port += 2) {
-			if ((await isFree(port)) && (await isFree(port + 1))) {
-				return port
+/** Console ports handed to emulators of this process; two booting at once must not get the same one. */
+const taken = new Set<number>()
+
+/** An even console port; adb uses it and the next one, both free. Released when the emulator goes. */
+const freePort = Effect.acquireRelease(
+	Effect.tryPromise({
+		catch: failWith("ports"),
+		try: async () => {
+			for (let port = 5560; port <= 5680; port += 2) {
+				if (taken.has(port)) {
+					continue
+				}
+				taken.add(port)
+				if ((await isFree(port)) && (await isFree(port + 1))) {
+					return port
+				}
+				taken.delete(port)
 			}
-		}
-		throw new Error("no free emulator port between 5560 and 5680")
-	},
-})
+			throw new Error("no free emulator port between 5560 and 5680")
+		},
+	}),
+	(port) => Effect.sync(() => taken.delete(port))
+)
 
 /** A file's size, 0 while it does not exist. */
 const sizeOf = (file: string) =>

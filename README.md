@@ -178,7 +178,9 @@ The live view shows the phone's screen, refreshed frame by frame. Take over is f
 
 **iOS and Android at once.** Keep one config per platform and pass both: `witness run --config ios.yaml --config android.yaml …`. Each platform is a whole run of its own, in `<runDir>/ios/` and `<runDir>/android/` (each with its own verdict, recording and before/ run), and one live page shows both phones side by side. Both dev servers start at the same time, so use `$WITNESS_PORT` in both configs, or give each a fixed port of its own. In a session, each phone takes its own commands: `witness act --run <runDir>/ios …` and `witness act --run <runDir>/android …`. The exit code is the worse of the two.
 
-Not yet: physical phones, `services`, walkthroughs, `eval`, console capture, and `--parallel` (the commits share the dev server's port, so they run in order).
+**Before and after at once.** An independent run (`witness run` with a model, no `--session`) takes `--parallel`: the base commit and the change each get their own device and dev server port, so both go at the same time. With two configs that is four devices at once, so leave room for them. A session still checks the base commit, then the change.
+
+Not yet: physical phones, `services`, walkthroughs, `eval` and console capture.
 
 ## The CLI
 

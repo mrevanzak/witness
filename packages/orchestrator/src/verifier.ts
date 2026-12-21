@@ -565,8 +565,7 @@ export const verify = Effect.fn("verify")(function* (opts: VerifyOptions) {
 	const after = (carried: readonly Criterion[]) => runSide(opts, side(Option.some("after"), carried))
 
 	// Specs and the agent bring their own criteria, so both commits can run at once.
-	// A device app's commits share the dev server's port, so they run in order.
-	if (opts.parallel && mode._tag !== "Session" && Option.isNone(config.device)) {
+	if (opts.parallel && mode._tag !== "Session") {
 		yield* run.log("before.parallel", { sha: baseSha.value })
 		const [b, a] = yield* Effect.all([before(false), after([])], { concurrency: 2 })
 		return { ...a, before: b }

@@ -78,7 +78,7 @@ const runFlags = {
 	memoryGb: Flag.Int("memory-gb").pipe(Flag.withDefault(4)),
 	parallel: Flag.Boolean("parallel").pipe(
 		Flag.withDescription(
-			"Walkthrough and independent modes: verify the base commit and the change at the same time, in two computers (twice the --memory-gb and --cpus at once; the live view shows the change)"
+			"Walkthrough and independent modes: verify the base commit and the change at the same time, in two computers or two devices (twice the --memory-gb and --cpus, or two simulators or emulators, at once; the live view shows the change)"
 		),
 		Flag.withDefault(false)
 	),
