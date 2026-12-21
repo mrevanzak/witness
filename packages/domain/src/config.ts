@@ -178,6 +178,13 @@ export const WitnessConfig = Schema.Struct({
 })
 export type WitnessConfig = typeof WitnessConfig.Type
 
+/** `text` with each `$NAME` or `${NAME}` that `env` has replaced by its value; anything else as is. Pure. */
+export const fillEnv = (text: string, env: Readonly<Record<string, string>>): string =>
+	text.replace(
+		/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+		(match, braced: string | undefined, bare: string | undefined) => env[braced ?? bare ?? ""] ?? match
+	)
+
 /** Values that must never appear in logs, steps, captions or reports. */
 export const configSecrets = (config: WitnessConfig): readonly string[] =>
 	Option.match(config.login, {

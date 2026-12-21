@@ -30,6 +30,16 @@ import { makeExec } from "./server/exec.ts"
 export { pickDeviceType, pickImage } from "./device/android.ts"
 export { pickSimulator } from "./device/ios.ts"
 
+/** A TCP port nothing listens on now, picked by the OS: the run's own port for the app's dev server. */
+const freePort = Effect.callback<number, DeviceError>((resume) => {
+	const server = createServer()
+	server.once("error", (e) => resume(Effect.fail(failWith("port")(e))))
+	server.listen(0, "127.0.0.1", () => {
+		const { port } = server.address() as AddressInfo
+		server.close(() => resume(Effect.succeed(port)))
+	})
+})
+
 /** One live-view frame: raw bytes, at most 10 s (a busy emulator can be slow to answer). */
 const FRAME_EXEC = { encoding: "buffer", maxBuffer: 64_000_000, timeout: 10_000 } as const
 
@@ -120,10 +130,12 @@ export const makeDeviceProvider = Effect.gen(function* () {
 
 		// 2. The app's commands (setup, its dev server) run on this Mac, as in the computer: logs
 		// under the artifacts, no witness credentials, and stopped with the run unless it is kept.
+		// Each run's dev server gets its own port, so runs on this Mac can go at the same time.
+		const appEnv = { WITNESS_DEVICE_ID: udid, WITNESS_PORT: String(yield* freePort) }
 		const files = yield* makeArtifacts(artifacts).pipe(onMac)
 		const commands = yield* makeExec({
 			cwd: app,
-			env: { ...hostEnv(), WITNESS_DEVICE_ID: udid },
+			env: { ...hostEnv(), ...appEnv },
 			keepSpawned: spec.keep === true,
 			shell: ["sh", "-c"],
 		}).pipe(Effect.provideService(Artifacts, files), onMac)
@@ -288,6 +300,7 @@ export const makeDeviceProvider = Effect.gen(function* () {
 					return { ...(yield* shoot(shot)), actionAt }
 				}).pipe(Effect.mapError(control("act"))),
 			consoleMessages: Effect.succeed([]),
+			env: appEnv,
 			evaluate: () =>
 				Effect.fail(new ControlError({ endpoint: "evaluate", message: "eval is not available on a device app" })),
 			exec: (r) => commands.run(r).pipe(Effect.mapError(control("exec"))),

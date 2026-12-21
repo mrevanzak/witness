@@ -18,8 +18,9 @@ export const laneProblem = (a: WitnessConfig, b: WitnessConfig): string | undefi
 	if (a.device.value.platform === b.device.value.platform) {
 		return `both configs are for ${a.device.value.platform}; pass one iOS and one Android config`
 	}
-	return a.health === b.health
-		? `both configs wait on ${a.health}, but their dev servers start at the same time; give each its own port`
+	// A health URL with $WITNESS_PORT is on each run's own port.
+	return a.health === b.health && !a.health.includes("WITNESS_PORT")
+		? `both configs wait on ${a.health}, but their dev servers start at the same time; give each its own port (--port $WITNESS_PORT)`
 		: undefined
 }
 

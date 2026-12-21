@@ -236,6 +236,7 @@ export const makeDockerProvider = Effect.gen(function* () {
 
 		const computer: Computer = {
 			...control,
+			env: {},
 			id: container.id,
 			kind: "desktop",
 			liveView: spec.enableVnc

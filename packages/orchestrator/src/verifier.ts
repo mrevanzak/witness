@@ -20,6 +20,7 @@ import {
 	type DeviceConfig,
 	type EvidenceStates,
 	exitCodeOf,
+	fillEnv,
 	messageOf,
 	Plan,
 	parseEnvFile,
@@ -383,14 +384,19 @@ const runSide = (opts: VerifyOptions, side: Side) =>
 				if (opts.onComputer) {
 					yield* opts.onComputer(computer)
 				}
-				const bootMs = yield* bootApp(computer, side.config, source, side.staged)
+				const config = {
+					...side.config,
+					health: fillEnv(side.config.health, computer.env),
+					url: fillEnv(side.config.url, computer.env),
+				}
+				const bootMs = yield* bootApp(computer, config, source, side.staged)
 				if (side.mode._tag === "BootOnly") {
 					yield* computer.act({ action: { ms: 1500, type: "wait" } })
 					yield* run.writeBytes("booted.png", (yield* computer.screenshot()).data)
 					return yield* outcome({ _tag: "Booted", bootMs })
 				}
 
-				const r = yield* recordMode(computer, side, side.mode)
+				const r = yield* recordMode(computer, { ...side, config }, side.mode)
 				const plan = planOf(r.judged.run, r.summary)
 				const verdict = buildVerdict({
 					duration: Option.some(r.duration),

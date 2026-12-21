@@ -65,6 +65,8 @@ export type ComputerHandle = {
 	readonly kind: "desktop" | "phone"
 	/** Host URL of the noVNC live view, when enabled. */
 	readonly liveView: string | undefined
+	/** Env the computer gives the app's commands; `$NAME` in `health` and `url` is filled from it too. */
+	readonly env: Readonly<Record<string, string>>
 	/** Network the computer and its services share. */
 	readonly network: string
 	/** Where commands see the app's source and the run's artifacts (logs go under `artifacts`). */

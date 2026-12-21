@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { configSecrets, parseEnvFile, parseWitnessConfig } from "../src/index.ts"
+import { configSecrets, fillEnv, parseEnvFile, parseWitnessConfig } from "../src/index.ts"
 
 const FULL = `
 setup:
@@ -181,5 +181,25 @@ describe("parseEnvFile", () => {
 			B: "two",
 			C: "x=y",
 		})
+	})
+})
+
+/** `${name}`, written so it isn't read as a template placeholder. */
+const braced = (name: string) => `\${${name}}`
+
+describe("fillEnv", () => {
+	it("fills $NAME and its braced form, even inside an encoded deep link", () => {
+		const env = { WITNESS_PORT: "51234" }
+		assert.strictEqual(fillEnv("http://127.0.0.1:$WITNESS_PORT/status", env), "http://127.0.0.1:51234/status")
+		assert.strictEqual(
+			fillEnv(`exp+app://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A${braced("WITNESS_PORT")}`, env),
+			"exp+app://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A51234"
+		)
+	})
+	it("leaves names the env doesn't have", () => {
+		assert.strictEqual(
+			fillEnv(`http://localhost:$PORT/${braced("HOST")}`, {}),
+			`http://localhost:$PORT/${braced("HOST")}`
+		)
 	})
 })

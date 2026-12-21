@@ -164,19 +164,19 @@ device:
   services: [store, web]      # optional: what stays on when the device is slimmed (below)
 setup:
   - npm ci
-start: npx expo start --dev-client --port 8099
-health: http://127.0.0.1:8099/status      # required: the dev server's health URL
-url: exp+my-app://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8099
+start: npx expo start --dev-client --port $WITNESS_PORT
+health: http://127.0.0.1:${WITNESS_PORT}/status      # required: the dev server's health URL
+url: exp+my-app://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A${WITNESS_PORT}
 env: { CI: "1" }
 ```
 
-`setup` and `start` get `WITNESS_DEVICE_ID`, the simulator's UDID or the emulator's adb serial, for things like `xcrun simctl spawn "$WITNESS_DEVICE_ID" defaults write <bundle id> <key> ...` or `adb -s "$WITNESS_DEVICE_ID" reverse tcp:8099 tcp:8099` (an emulator reaches the Mac's dev server through `adb reverse`). Run the session as usual: a tap is `click`, a long press `right_click`, a swipe `drag`, and `scroll` swipes the content.
+`setup` and `start` get `WITNESS_DEVICE_ID`, the simulator's UDID or the emulator's adb serial, for things like `xcrun simctl spawn "$WITNESS_DEVICE_ID" defaults write <bundle id> <key> ...` or `adb -s "$WITNESS_DEVICE_ID" reverse tcp:$WITNESS_PORT tcp:$WITNESS_PORT` (an emulator reaches the Mac's dev server through `adb reverse`). They also get `WITNESS_PORT`, a free port picked for each run, so runs on one Mac never fight over the dev server's port; `$WITNESS_PORT` or `${WITNESS_PORT}` in `health` and `url` is filled in too. A fixed port still works, one run at a time. Run the session as usual: a tap is `click`, a long press `right_click`, a swipe `drag`, and `scroll` swipes the content.
 
 **Slim devices.** With [simslim](https://github.com/MobAI-App/simslim) (iOS) or [avdslim](https://github.com/kdbhalala/avdslim) (Android) on your PATH, the device boots without the background services a test run doesn't need: about a third of a simulator's memory, and an emulator at 1536 MB with `-lowram`. `device.services` lists what your app needs left on: simslim categories on iOS (default `store, web`: push and universal links) and avdslim `--skip` groups on Android (default `location`). `witness run --services photos` adds what one change needs. On Android, a Google APIs system image beats a Google Play one, which runs the Play Store's updaters and blocks `adb root`.
 
 The live view shows the phone's screen, refreshed frame by frame. Take over is for the Linux desktop only; to tap by hand, use the Simulator or emulator window.
 
-**iOS and Android at once.** Keep one config per platform and pass both: `witness run --config ios.yaml --config android.yaml …`. Each platform is a whole run of its own, in `<runDir>/ios/` and `<runDir>/android/` (each with its own verdict, recording and before/ run), and one live page shows both phones side by side. Both dev servers start at the same time, so give each config its own port (`--port 8099` and `--port 8098`, with `health`, `url` and any `adb reverse` to match). In a session, each phone takes its own commands: `witness act --run <runDir>/ios …` and `witness act --run <runDir>/android …`. The exit code is the worse of the two.
+**iOS and Android at once.** Keep one config per platform and pass both: `witness run --config ios.yaml --config android.yaml …`. Each platform is a whole run of its own, in `<runDir>/ios/` and `<runDir>/android/` (each with its own verdict, recording and before/ run), and one live page shows both phones side by side. Both dev servers start at the same time, so use `$WITNESS_PORT` in both configs, or give each a fixed port of its own. In a session, each phone takes its own commands: `witness act --run <runDir>/ios …` and `witness act --run <runDir>/android …`. The exit code is the worse of the two.
 
 Not yet: physical phones, `services`, walkthroughs, `eval`, console capture, and `--parallel` (the commits share the dev server's port, so they run in order).
 
