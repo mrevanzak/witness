@@ -7,6 +7,7 @@
 //   in typed text, and is masked in page text, logs and notes;
 // - a criterion that was never ended is ended blocked, with a screenshot.
 // Coordinates in and out are screenshot pixels (`ShotSpace`), not screen pixels.
+import { join } from "node:path"
 import type { Computer, ConsoleMessage, NetworkEvent, PageElement, Screenshot, ShotOptions } from "@witness/computer"
 import {
 	type Criterion,
@@ -524,7 +525,7 @@ export const makeRecorder = Effect.fn("makeRecorder")(function* (
 							})
 					)
 					yield* step({ at: s.at, file, tool: "still" })
-					return { screen: Option.none(), text: file }
+					return { screen: Option.none(), text: join(run.dir, file) }
 				}),
 			Type: ({ label, text }) =>
 				Option.isSome(secret) && text.includes(secret.value)
