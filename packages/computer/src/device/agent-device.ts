@@ -36,12 +36,14 @@ export type Client = {
 	sessions: { close: (o?: object) => Promise<unknown> }
 	capture: {
 		snapshot: (o?: object) => Promise<{ readonly nodes: readonly ScreenNode[] }>
-		screenshot: (o?: { path?: string; maxSize?: number }) => Promise<{ readonly path: string }>
+		/** iOS simulators give 1x logical points unless `pixelDensity` asks for more. */
+		screenshot: (o?: { path?: string; scale?: number; pixelDensity?: number }) => Promise<{ readonly path: string }>
 	}
 	interactions: {
 		press: (o: Point & { doubleTap?: boolean }) => Promise<unknown>
 		longPress: (o: Point & { durationMs?: number }) => Promise<unknown>
-		swipe: (o: { from: Point; to: Point; durationMs?: number }) => Promise<unknown>
+		/** Drags one finger from (x, y) by (dx, dy) over `durationMs`. */
+		pan: (o: Point & { dx: number; dy: number; durationMs?: number }) => Promise<unknown>
 		type: (o: { text: string }) => Promise<unknown>
 	}
 	command: {
@@ -68,7 +70,21 @@ const RETRY_SAFE = new Set(["open", "screenshot", "snapshot"])
 export const retriable = (operation: string, message: string) => RETRY_SAFE.has(operation) && OFFLINE.test(message)
 
 const PACKAGE = "agent-device"
-const INSTALL = "install agent-device (`npm install -g agent-device`), then run the device app again"
+const INSTALL = "install agent-device (`npm install -g agent-device@latest`), then run the device app again"
+/** The oldest agent-device whose client has `pan` and screenshot `scale`. */
+const MIN_VERSION = "0.22.0"
+
+/** Whether `version` (major.minor.patch) is at least `min`. */
+export const atLeast = (version: string, min: string): boolean => {
+	const a = version.split(/[.-]/).map(Number)
+	const b = min.split(".").map(Number)
+	for (let i = 0; i < 3; i++) {
+		if ((a[i] ?? 0) !== (b[i] ?? 0)) {
+			return (a[i] ?? 0) > (b[i] ?? 0)
+		}
+	}
+	return true
+}
 
 /** The agent-device package root behind the `agent-device` command on PATH. */
 const packageRoot = (): string => {
@@ -91,10 +107,16 @@ const packageRoot = (): string => {
 export const loadAgentDevice = (session: string) =>
 	Effect.tryPromise({
 		catch: (e) =>
-			new DeviceError({ message: `agent-device not found (${messageOf(e)}); ${INSTALL}`, operation: "agent-device" }),
+			new DeviceError({ message: `agent-device unavailable (${messageOf(e)}); ${INSTALL}`, operation: "agent-device" }),
 		try: async () => {
 			const root = packageRoot()
-			const main = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).main as string
+			const { main, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+				main: string
+				version: string
+			}
+			if (!atLeast(version, MIN_VERSION)) {
+				throw new Error(`witness needs agent-device ${MIN_VERSION} or newer, found ${version}`)
+			}
 			const mod = (await import(pathToFileURL(join(root, main)).href)) as {
 				createAgentDeviceClient: (config: { session: string }) => Client
 			}

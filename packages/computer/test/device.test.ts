@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { retriable } from "../src/device/agent-device.ts"
+import { atLeast, retriable } from "../src/device/agent-device.ts"
 import { gestureFor } from "../src/device/gestures.ts"
 import { isCredential, waitUntil } from "../src/device/host.ts"
 import { devClientServer } from "../src/device/ios.ts"
@@ -204,6 +204,16 @@ describe("isCredential", () => {
 		for (const name of ["PATH", "HOME", "ANDROID_HOME", "KEYCHAIN_PATH", "TOKENIZERS_PARALLELISM"]) {
 			assert.isFalse(isCredential(name), name)
 		}
+	})
+})
+
+describe("atLeast", () => {
+	it("compares agent-device versions part by part", () => {
+		assert.isTrue(atLeast("0.22.7", "0.22.0"))
+		assert.isTrue(atLeast("1.0.0", "0.22.0"))
+		assert.isTrue(atLeast("0.22.0", "0.22.0"))
+		assert.isFalse(atLeast("0.21.41", "0.22.0"))
+		assert.isFalse(atLeast("0.14.7", "0.22.0"))
 	})
 })
 

@@ -58,7 +58,15 @@ const perform = (agentDevice: AgentDevice, pressKey: (key: Key) => Effect.Effect
 		case "longPress":
 			return agentDevice.call(g.kind, (c) => c.interactions.longPress({ ...g.at, durationMs: g.durationMs }))
 		case "swipe":
-			return agentDevice.call(g.kind, (c) => c.interactions.swipe({ durationMs: g.durationMs, from: g.from, to: g.to }))
+			return agentDevice.call(g.kind, (c) =>
+				c.interactions.pan({
+					durationMs: g.durationMs,
+					dx: g.to.x - g.from.x,
+					dy: g.to.y - g.from.y,
+					x: g.from.x,
+					y: g.from.y,
+				})
+			)
 		case "type":
 			return agentDevice.call(g.kind, (c) => c.interactions.type({ text: g.text }))
 		case "button":
@@ -169,16 +177,23 @@ export const makeDeviceProvider = Effect.gen(function* () {
 
 		const control = (endpoint: string) => (e: unknown) => new ControlError({ endpoint, message: messageOf(e) })
 
-		/** Takes a screenshot (its longest side at most `maxSize` pixels) and reads it; the file goes once read. */
+		/** Takes a screenshot (`scale` of the screen's size) and reads it; the file goes once read. */
 		let shots = 0
 		const shotFile = () => {
 			shots += 1
 			return join(workDir, `shot-${shots}.png`)
 		}
-		const capture = (maxSize?: number) => {
+		const capture = (scale = 1) => {
 			const file = shotFile()
 			return agentDevice
-				.call("screenshot", (c) => c.capture.screenshot({ path: file, ...(maxSize ? { maxSize } : {}) }))
+				.call("screenshot", (c) =>
+					c.capture.screenshot({
+						path: file,
+						// shortcut: 3x suits current iPhones; read the simulator's scale if a 2x device ever matters.
+						...(config.platform === "ios" ? { pixelDensity: 3 } : {}),
+						...(scale < 1 ? { scale } : {}),
+					})
+				)
 				.pipe(
 					// A busy emulator's screencap now and then comes back without an image.
 					Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 2 }),
@@ -216,7 +231,7 @@ export const makeDeviceProvider = Effect.gen(function* () {
 		const settle = Effect.gen(function* () {
 			let last: { data: Uint8Array; since: number } | undefined
 			yield* waitUntil(
-				capture(400).pipe(
+				capture(400 / Math.max(screen.width, screen.height)).pipe(
 					Effect.map((data) => {
 						const now = Date.now()
 						if (!(last && Buffer.from(data).equals(last.data))) {
@@ -237,9 +252,7 @@ export const makeDeviceProvider = Effect.gen(function* () {
 			Effect.gen(function* () {
 				const at = Date.now()
 				const scale = options.width ? Math.min(1, options.width / screen.width) : 1
-				let data: Uint8Array = yield* capture(
-					scale < 1 ? Math.round(Math.max(screen.width, screen.height) * scale) : undefined
-				)
+				let data: Uint8Array = yield* capture(scale)
 				const size = pngSize(data)
 				let mime: Screenshot["mime"] = "image/png"
 				if (options.format === "jpeg") {
