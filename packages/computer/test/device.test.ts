@@ -84,7 +84,7 @@ describe("gestureFor", () => {
 	})
 	it("scrolls down by swiping up, around the pointer, never past the screen", () => {
 		assert.deepStrictEqual(gestureFor({ dy: 5, type: "scroll", x: 500, y: 1000 }, SCREEN, FRAME), {
-			durationMs: 400,
+			durationMs: 1000,
 			from: { x: 250, y: 700 },
 			kind: "swipe",
 			to: { x: 250, y: 300 },

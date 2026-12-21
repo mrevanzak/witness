@@ -93,8 +93,9 @@ export const gestureFor = (
 			const travel = (n: number) => Math.sign(n) * Math.min(SWIPE_MAX, Math.abs(n) * WHEEL_STEP)
 			const tx = travel(dx)
 			const ty = travel(dy)
+			// A faster swipe is dropped by an Android emulator short on memory.
 			return {
-				durationMs: 400,
+				durationMs: 1000,
 				from: at(x + tx / 2, y + ty / 2),
 				kind: "swipe",
 				to: at(x - tx / 2, y - ty / 2),
