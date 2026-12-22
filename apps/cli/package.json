@@ -5,10 +5,17 @@
   "keywords": [
     "qa",
     "testing",
+    "e2e-testing",
+    "visual-testing",
+    "verification",
     "pull-request",
     "playwright",
     "screen-recording",
-    "ai-agents"
+    "ai-agents",
+    "coding-agent",
+    "claude-code",
+    "codex",
+    "cursor"
   ],
   "homepage": "https://github.com/mrevanzak/witness#readme",
   "bugs": "https://github.com/mrevanzak/witness/issues",
